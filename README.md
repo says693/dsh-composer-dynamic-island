@@ -49,7 +49,7 @@ moving nodes to another parent.
 
 Open DSH Settings and select `输入灵动岛` to change the detected controls.
 Selections apply immediately and remain in browser local storage. Hover or
-focus the three-dot handle to open, click to pin on touch devices, move away to
+focus the three-dot handle to open, click to pin or toggle, move away to
 close, or press Escape to close and restore focus.
 
 The plugin deliberately does **not** provide drag-and-drop, coordinate storage,

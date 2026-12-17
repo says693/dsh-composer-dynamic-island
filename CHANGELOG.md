@@ -2,12 +2,23 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased
+## [2.1.1] - 2026-12-17
 
 ### Fixed
 
-- Keep the first touch click open when hover or focus has already previewed the
-  island; a second click or an outside pointer press closes it.
+- Detect `will-change` (`transform`, `perspective`, `filter`, `backdrop-filter`,
+  `contain`, `translate`, `rotate`, `scale`), `backdrop-filter`, `contain: layout`,
+  and `content-visibility` as `position: fixed` containing blocks; compensate
+  popover coordinates for untransformed, unclipped compositing ancestors (such as
+  `.composerSeat` in `data-phase="active"`) and fall back cleanly when an ancestor
+  distorts or clips fixed overlays.
+- Recompute island placement when opening so composer phase transitions
+  (`hero` -> `active`) immediately use updated containing-block offsets.
+- Keep hover-opened and touch-previewed islands pinned on the first trigger click
+  instead of immediately closing; clear pinned state on `focusout` and outside
+  pointer presses.
+- Unwrap DSH `0.3.x` `[data-slot-item]` (`display: contents`) list-item roots
+  inside input slots while preserving DSH `0.2.x` compatibility.
 - Keep the island closed after Escape restores focus to its trigger.
 
 ## [2.1.0] - 2026-09-02

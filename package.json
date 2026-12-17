@@ -1,6 +1,6 @@
 {
   "name": "dsh-composer-dynamic-island",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "A compact DSH Web composer island that integrates button-style input extensions without user-defined positioning.",
   "type": "module",
   "main": "lib/types/index.js",

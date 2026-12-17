@@ -3,7 +3,7 @@
   "manifestVersion": "0.15",
   "id": "io.github.says693.composer-dynamic-island",
   "name": "DSH Composer Dynamic Island",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "facets": {
     "host": {
       "entry": "lib/types/index.js",

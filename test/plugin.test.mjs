@@ -237,27 +237,49 @@ test('supports pointer, keyboard and cleanup lifecycles', () => {
   assert.match(source, /document\.removeEventListener\("pointerdown"/);
 });
 
-function mountInteractiveIsland(t) {
-  const { window, client } = loadClientTestingApi();
+function mountInteractiveIsland(t, options = {}) {
+  const { window, client, testing } = loadClientTestingApi();
   const { document } = window;
   document.body.innerHTML = `
-    <div data-composer-card>
-      <div data-input-scroll><textarea></textarea></div>
-      <div class="composer-row">
-        <div><div data-slot="conversation.input.left">
-          <button data-plugin="test" aria-label="Plugin action"></button>
-        </div></div>
-        <div><span data-dsh-island-surface>
-          <button data-dsh-island-trigger aria-expanded="false" aria-controls="test-panel"></button>
-          <section data-dsh-island-panel id="test-panel"></section>
-        </span><button aria-label="Send"></button></div>
+    <div class="composerSeat" data-phase="hero">
+      <div data-composer-card>
+        <div data-input-scroll><textarea></textarea></div>
+        <div class="composer-row">
+          <div><div data-slot="conversation.input.left">
+            <button data-plugin="test" aria-label="Plugin action"></button>
+          </div></div>
+          <div><span data-dsh-island-surface>
+            <button data-dsh-island-trigger aria-expanded="false" aria-controls="test-panel"></button>
+            <section data-dsh-island-panel id="test-panel"></section>
+          </span><button aria-label="Send"></button></div>
+        </div>
       </div>
     </div><button id="outside">Outside</button>`;
+  const seat = document.querySelector('.composerSeat');
+  const card = document.querySelector('[data-composer-card]');
   const trigger = document.querySelector('[data-dsh-island-trigger]');
+  const panel = document.querySelector('[data-dsh-island-panel]');
   const row = trigger.closest('.composer-row');
   const item = document.querySelector('[data-plugin]');
   const outside = document.querySelector('#outside');
   const hovered = new Set();
+  const defaultStyle = {
+    transform: 'none',
+    translate: 'none',
+    rotate: 'none',
+    scale: 'none',
+    filter: 'none',
+    backdropFilter: 'none',
+    perspective: 'none',
+    contain: 'none',
+    willChange: 'auto',
+    contentVisibility: 'visible',
+    overflow: 'visible',
+    overflowX: 'visible',
+    overflowY: 'visible',
+    borderLeftWidth: '0px',
+    borderTopWidth: '0px',
+  };
   let activeElement = null;
   const dispatch = (node, type, properties = {}) => {
     const event = new window.Event(type, { bubbles: !['pointerenter', 'pointerleave', 'focus'].includes(type), cancelable: true });
@@ -280,18 +302,25 @@ function mountInteractiveIsland(t) {
     };
   }
   Object.defineProperty(document, 'activeElement', { get: () => activeElement });
-  window.getComputedStyle = () => ({ transform: 'none', filter: 'none', perspective: 'none', contain: 'none' });
-  window.innerWidth = 1024;
-  window.innerHeight = 768;
+  const stylesByNode = new WeakMap();
+  window.getComputedStyle = (node) => ({ ...defaultStyle, ...(stylesByNode.get(node) ?? {}) });
+  window.innerWidth = options.innerWidth ?? 1024;
+  window.innerHeight = options.innerHeight ?? 768;
   window.requestAnimationFrame = () => 1;
   window.cancelAnimationFrame = () => {};
+  if (typeof options.beforeApply === 'function') {
+    options.beforeApply({ window, document, seat, card, row, trigger, panel, item, outside, stylesByNode });
+  }
   client.apply({
     slots: { inject() {} },
     effect: (effect) => t.after(effect()),
   });
-  assert.ok(item.hasAttribute('data-dsh-island-item'));
+  if (options.expectCollapsed !== false) {
+    assert.ok(item.hasAttribute('data-dsh-island-item'));
+  }
   return {
-    document, trigger, row, item, outside, dispatch,
+    window, document, seat, card, trigger, panel, row, item, outside, dispatch, testing,
+    setStyle(node, style) { stylesByNode.set(node, style); },
     enter(node) { hovered.add(node); dispatch(node, 'pointerenter'); },
     leave(node) { hovered.delete(node); dispatch(node, 'pointerleave'); },
     assertOpen(open) {
@@ -347,6 +376,199 @@ test('desktop hover and pinned islands still close after pointer exit', async (t
   island.leave(island.trigger);
   await new Promise((resolve) => setTimeout(resolve, 140));
   island.assertOpen(false);
+});
+
+test('hover-open click pins open, toggles closed on second click, and resets pinned after focusout', async (t) => {
+  const island = mountInteractiveIsland(t);
+  island.enter(island.trigger);
+  island.assertOpen(true);
+  island.dispatch(island.trigger, 'pointerdown', { pointerType: 'mouse' });
+  island.trigger.focus();
+  island.dispatch(island.trigger, 'click');
+  island.assertOpen(true);
+  island.dispatch(island.trigger, 'click');
+  island.assertOpen(false);
+  island.dispatch(island.trigger, 'click');
+  island.assertOpen(true);
+
+  // Leaving via focusout must clear pinned so the next hover + click does not close immediately.
+  island.leave(island.trigger);
+  island.outside.focus();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  island.assertOpen(false);
+
+  island.enter(island.trigger);
+  island.assertOpen(true);
+  island.dispatch(island.trigger, 'click');
+  island.assertOpen(true);
+
+  // An unpinned focus-opened island also closes on an outside pointer press.
+  island.leave(island.trigger);
+  await new Promise((resolve) => setTimeout(resolve, 140));
+  island.assertOpen(false);
+  island.trigger.focus();
+  island.assertOpen(true);
+  island.dispatch(island.outside, 'pointerdown');
+  island.assertOpen(false);
+});
+
+test('fixedPositionIsReliable detects will-change, backdrop-filter, contain, and transform containing blocks', () => {
+  const { window, testing } = loadClientTestingApi();
+  const { document } = window;
+  document.body.innerHTML = '<div id="seat"><div id="card"><section id="panel"></section></div></div>';
+  const seat = document.querySelector('#seat');
+  const panel = document.querySelector('#panel');
+  const baseStyle = {
+    transform: 'none',
+    translate: 'none',
+    rotate: 'none',
+    scale: 'none',
+    filter: 'none',
+    backdropFilter: 'none',
+    perspective: 'none',
+    contain: 'none',
+    willChange: 'auto',
+    contentVisibility: 'visible',
+  };
+  let seatOverride = {};
+  window.getComputedStyle = (node) => (node === seat ? { ...baseStyle, ...seatOverride } : baseStyle);
+
+  assert.equal(testing.fixedPositionIsReliable(panel), true);
+  for (const blocking of [
+    { willChange: 'transform' },
+    { willChange: 'opacity, perspective' },
+    { willChange: 'filter' },
+    { willChange: 'backdrop-filter' },
+    { willChange: 'contain' },
+    { willChange: 'translate' },
+    { willChange: 'rotate' },
+    { willChange: 'scale' },
+    { backdropFilter: 'blur(16px)' },
+    { webkitBackdropFilter: 'blur(16px)' },
+    { contain: 'layout' },
+    { contain: 'paint' },
+    { contain: 'strict' },
+    { contain: 'content' },
+    { contentVisibility: 'auto' },
+    { contentVisibility: 'hidden' },
+    { transform: 'translateY(1px)' },
+    { translate: '0 2px' },
+    { rotate: '2deg' },
+    { scale: '0.95' },
+    { perspective: '800px' },
+    { filter: 'blur(2px)' },
+  ]) {
+    seatOverride = blocking;
+    assert.equal(testing.fixedPositionIsReliable(panel), false, `expected unreliable for ${JSON.stringify(blocking)}`);
+  }
+
+  for (const nonBlocking of [
+    { willChange: 'auto' },
+    { willChange: 'opacity' },
+    { willChange: 'transform-origin' },
+    { willChange: 'contents' },
+    { contain: 'inline-size' },
+    { contain: 'inline-size style' },
+    { contain: 'size' },
+    { contain: 'style' },
+  ]) {
+    seatOverride = nonBlocking;
+    assert.equal(testing.fixedPositionIsReliable(panel), true, `expected reliable for ${JSON.stringify(nonBlocking)}`);
+  }
+});
+
+test('compensates active-phase composerSeat will-change:transform offset and falls back when clipping or distorted', (t) => {
+  const island = mountInteractiveIsland(t, { innerWidth: 1144, innerHeight: 1269 });
+
+  // Simulate hero -> active phase transition where .composerSeat gains will-change: transform at (280, 1134.67).
+  island.seat.dataset.phase = 'active';
+  island.setStyle(island.seat, { willChange: 'transform', overflowX: 'visible', overflowY: 'visible' });
+  island.seat.getBoundingClientRect = () => ({ left: 280, top: 1134.67, right: 1144, bottom: 1269, width: 864, height: 134.33 });
+  island.row.getBoundingClientRect = () => ({ left: 296, top: 1196, right: 1128, bottom: 1236, width: 832, height: 40 });
+  island.trigger.getBoundingClientRect = () => ({ left: 792.66, top: 1201.67, right: 830.66, bottom: 1231.67, width: 38, height: 30 });
+  island.item.getBoundingClientRect = () => ({ left: 320, top: 1201.67, right: 440, bottom: 1237.67, width: 120, height: 36 });
+
+  assert.equal(island.testing.fixedPositionIsReliable(island.panel), false);
+
+  // Opening recalculates layout against the new containing block without waiting for ResizeObserver.
+  island.enter(island.trigger);
+  island.assertOpen(true);
+  assert.equal(island.card.dataset.dshIslandReady, 'true');
+  assert.ok(island.item.hasAttribute('data-dsh-island-item'));
+
+  const panelLeft = Number.parseFloat(island.panel.style.getPropertyValue('--dshi-panel-left'));
+  const panelTop = Number.parseFloat(island.panel.style.getPropertyValue('--dshi-panel-top'));
+  const panelWidth = Number.parseFloat(island.panel.style.getPropertyValue('--dshi-panel-width'));
+  const panelHeight = Number.parseFloat(island.panel.style.getPropertyValue('--dshi-panel-height'));
+  const viewportPanelLeft = 280 + panelLeft;
+  const viewportPanelTop = 1134.67 + panelTop;
+
+  assert.ok(viewportPanelLeft >= 8 && viewportPanelLeft + panelWidth <= 1144 - 8, `panel left ${viewportPanelLeft} must stay in viewport`);
+  assert.ok(viewportPanelTop >= 8 && viewportPanelTop + panelHeight <= 1269 - 8, `panel top ${viewportPanelTop} must stay in viewport`);
+  assert.ok(Math.abs(viewportPanelTop - (1201.67 - panelHeight - 8)) < 0.01);
+
+  const itemLeft = Number.parseFloat(island.item.style.getPropertyValue('--dshi-item-left'));
+  const itemTop = Number.parseFloat(island.item.style.getPropertyValue('--dshi-item-top'));
+  assert.ok(Math.abs((280 + itemLeft) - (viewportPanelLeft + 10)) < 0.01);
+  assert.ok(Math.abs((1134.67 + itemTop) - (viewportPanelTop + 10)) < 0.01);
+
+  // Clipping or geometrically transformed containing blocks must fall back instead of trapping controls.
+  for (const unsafeStyle of [
+    { willChange: 'transform', overflowY: 'hidden' },
+    { contain: 'paint' },
+    { backdropFilter: 'blur(12px)' },
+    { transform: 'scale(0.95)' },
+  ]) {
+    island.setStyle(island.seat, unsafeStyle);
+    island.dispatch(island.window, 'resize');
+    assert.equal(island.card.dataset.dshIslandReady, undefined, `expected fallback for ${JSON.stringify(unsafeStyle)}`);
+    assert.equal(island.item.hasAttribute('data-dsh-island-item'), false);
+    island.assertOpen(false);
+    island.enter(island.trigger);
+    island.assertOpen(false);
+  }
+});
+
+test('unwraps DSH 0.3 display:contents list-item roots inside input slots', () => {
+  const { document } = clientHarness.window;
+  document.body.innerHTML = `
+    <div data-composer-card id="composer-v03">
+      <div data-input-scroll><div contenteditable="true" role="textbox"></div></div>
+      <div class="composer-row">
+        <div id="tools">
+          <div data-slot="conversation.input.left" style="display: contents">
+            <div data-slot-item="" data-plugin="ext-left" style="display: contents">
+              <button aria-label="Left v3"></button>
+            </div>
+            <div data-slot-item="" data-plugin="ext-empty" style="display: contents"></div>
+          </div>
+        </div>
+        <div id="trailing">
+          <div class="standard-controls">
+            <div data-slot="conversation.input.right" style="display: contents">
+              <div data-slot-item="" data-plugin="dsh-team" style="display: contents">
+                <div class="team-seat"><button aria-label="Team v3"></button></div>
+              </div>
+              <div data-slot-item="" data-plugin="dsh-composer-dynamic-island" style="display: contents">
+                <span data-dsh-island-surface><button data-dsh-island-trigger></button><section data-dsh-island-panel></section></span>
+              </div>
+            </div>
+          </div>
+          <button aria-label="Send"></button>
+        </div>
+      </div>
+    </div>`;
+  const parts = clientHarness.testing.findComposerParts(document.querySelector('#composer-v03'));
+  assert.ok(parts);
+  const candidates = clientHarness.testing.discoverCandidates(parts);
+  const byLabel = new Map(candidates.map((candidate) => [candidate.label, candidate]));
+
+  assert.equal(byLabel.get('Left v3')?.zone, 'left');
+  assert.equal(byLabel.get('Left v3')?.node.tagName, 'BUTTON');
+  assert.equal(byLabel.get('Left v3')?.node.hasAttribute('data-slot-item'), false);
+  assert.equal(byLabel.get('Team v3')?.zone, 'team');
+  assert.equal(byLabel.get('Team v3')?.node.classList.contains('team-seat'), true);
+  assert.equal(candidates.some((candidate) => candidate.node.hasAttribute('data-slot-item')), false);
 });
 
 test('repairs composer-local React rerenders', () => {
